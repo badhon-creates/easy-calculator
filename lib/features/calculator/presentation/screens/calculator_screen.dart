@@ -11,6 +11,7 @@ import 'package:easy_calculator/features/history/data/repositories/local_history
 import 'package:easy_calculator/features/history/presentation/screens/history_screen.dart';
 
 import 'package:easy_calculator/features/calculator/presentation/widgets/scientific_landscape_keypad.dart';
+import 'package:easy_calculator/shared/widgets/app_logo.dart';
 
 /// The primary screen for Easy Calculator supporting Basic and Scientific modes,
 /// calculation history access, and Android lifecycle session preservation.
@@ -101,6 +102,7 @@ class _CalculatorScreenState extends State<CalculatorScreen>
                             tooltip: 'History',
                             onPressed: () => _openHistory(context),
                           ),
+                          const AppLogo(size: 26),
                           const ModeMenuButton(),
                         ],
                       ),
@@ -146,6 +148,7 @@ class _CalculatorScreenState extends State<CalculatorScreen>
                                   tooltip: 'History',
                                   onPressed: () => _openHistory(context),
                                 ),
+                                const AppLogo(size: 28),
                                 const ModeMenuButton(),
                               ],
                             ),
@@ -207,6 +210,7 @@ class _CalculatorScreenState extends State<CalculatorScreen>
                         tooltip: 'History',
                         onPressed: () => _openHistory(context),
                       ),
+                      const AppLogo(size: 32),
                       const ModeMenuButton(),
                     ],
                   ),
