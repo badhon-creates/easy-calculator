@@ -122,10 +122,15 @@ class PdfNoteGenerator implements PdfDocumentGenerator {
             }
           }
 
-          // 3. Freehand Drawings
+          // 3. Freehand Drawings (grouped into clean vertical clusters when
+          //    multiple independent sketches are spaced far apart on the page)
           if (note.drawings.isNotEmpty) {
-            final drawingWidget = _buildDrawingsWidget(note.drawings);
-            if (drawingWidget != null) {
+            final clusters = _clusterDrawingsVertically(note.drawings);
+            final drawingWidgets = clusters
+                .map(_buildDrawingsWidget)
+                .whereType<pw.Widget>()
+                .toList();
+            if (drawingWidgets.isNotEmpty) {
               widgets.add(pw.SizedBox(height: 16));
               widgets.add(
                 pw.Text(
@@ -137,8 +142,10 @@ class PdfNoteGenerator implements PdfDocumentGenerator {
                   ),
                 ),
               );
-              widgets.add(pw.SizedBox(height: 6));
-              widgets.add(drawingWidget);
+              for (final drawingWidget in drawingWidgets) {
+                widgets.add(pw.SizedBox(height: 8));
+                widgets.add(drawingWidget);
+              }
             }
           }
 
@@ -261,6 +268,49 @@ class PdfNoteGenerator implements PdfDocumentGenerator {
     }
 
     return contentWidget;
+  }
+
+  /// Groups freehand strokes into vertical regions when independent sketches
+  /// are separated by a large vertical gap (> 180px), preserving spatial layout
+  /// within each sketch while preventing huge blank gaps in exported PDFs.
+  List<List<DrawingStroke>> _clusterDrawingsVertically(
+    List<DrawingStroke> drawings, {
+    double gapThreshold = 180.0,
+  }) {
+    final valid = drawings.where((s) => s.points.isNotEmpty).toList();
+    if (valid.length <= 1) return valid.isEmpty ? const [] : [valid];
+
+    double minYOf(DrawingStroke s) {
+      double m = s.points.first.y;
+      for (final p in s.points) {
+        if (p.y < m) m = p.y;
+      }
+      return m;
+    }
+
+    final sorted = List<DrawingStroke>.from(valid)
+      ..sort((a, b) => minYOf(a).compareTo(minYOf(b)));
+
+    final clusters = <List<DrawingStroke>>[];
+    var currentCluster = <DrawingStroke>[sorted.first];
+    var currentMaxY = sorted.first.maxY;
+
+    for (int i = 1; i < sorted.length; i++) {
+      final stroke = sorted[i];
+      final strokeMinY = minYOf(stroke);
+      if (strokeMinY - currentMaxY > gapThreshold) {
+        clusters.add(currentCluster);
+        currentCluster = [stroke];
+        currentMaxY = stroke.maxY;
+      } else {
+        currentCluster.add(stroke);
+        if (stroke.maxY > currentMaxY) {
+          currentMaxY = stroke.maxY;
+        }
+      }
+    }
+    clusters.add(currentCluster);
+    return clusters;
   }
 
   pw.Widget? _buildDrawingsWidget(List<DrawingStroke> drawings) {

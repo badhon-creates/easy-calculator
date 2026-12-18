@@ -12,6 +12,7 @@ class NoteEditorState {
     this.isUnderline = false,
     this.textColorHex,
     this.isDrawingMode = false,
+    this.activeDrawingTool = DrawingTool.pen,
     this.drawingColorHex = '#64AFFA',
     this.drawingStrokeWidth = 3.0,
     this.currentStrokePoints = const [],
@@ -29,6 +30,7 @@ class NoteEditorState {
   final String? textColorHex;
 
   final bool isDrawingMode;
+  final DrawingTool activeDrawingTool;
   final String drawingColorHex;
   final double drawingStrokeWidth;
   final List<StrokePoint> currentStrokePoints;
@@ -47,6 +49,7 @@ class NoteEditorState {
     String? textColorHex,
     bool clearTextColor = false,
     bool? isDrawingMode,
+    DrawingTool? activeDrawingTool,
     String? drawingColorHex,
     double? drawingStrokeWidth,
     List<StrokePoint>? currentStrokePoints,
@@ -63,6 +66,7 @@ class NoteEditorState {
       isUnderline: isUnderline ?? this.isUnderline,
       textColorHex: clearTextColor ? null : (textColorHex ?? this.textColorHex),
       isDrawingMode: isDrawingMode ?? this.isDrawingMode,
+      activeDrawingTool: activeDrawingTool ?? this.activeDrawingTool,
       drawingColorHex: drawingColorHex ?? this.drawingColorHex,
       drawingStrokeWidth: drawingStrokeWidth ?? this.drawingStrokeWidth,
       currentStrokePoints: currentStrokePoints ?? this.currentStrokePoints,

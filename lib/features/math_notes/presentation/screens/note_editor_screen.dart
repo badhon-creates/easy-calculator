@@ -1,6 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:easy_calculator/core/theme/app_theme.dart';
+import 'package:easy_calculator/features/math_notes/domain/models/drawing_stroke.dart';
 import 'package:easy_calculator/features/math_notes/domain/models/math_note.dart';
 import 'package:easy_calculator/features/math_notes/domain/models/note_block.dart';
 import 'package:easy_calculator/features/math_notes/domain/repositories/note_repository.dart';
@@ -42,6 +45,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
     with WidgetsBindingObserver {
   late final NoteEditorCubit _cubit;
   late final TextEditingController _titleController;
+  late final ScrollController _scrollController;
   late final NoteShareService _shareService;
   bool _isSharing = false;
   final Map<int, TextEditingController> _blockControllers = {};
@@ -58,6 +62,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
       isNewNote: widget.isNewNote,
     );
     _titleController = TextEditingController(text: widget.note.title);
+    _scrollController = ScrollController();
     _shareService = widget.shareService ?? SharePlusNoteShareService();
   }
 
@@ -74,6 +79,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _titleController.dispose();
+    _scrollController.dispose();
     for (final c in _blockControllers.values) {
       c.dispose();
     }
@@ -163,8 +169,24 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
           if (_titleController.text != state.note.title) {
             _titleController.text = state.note.title;
           }
+          // Dismiss keyboard and text selection when entering drawing mode
+          if (state.isDrawingMode) {
+            FocusManager.instance.primaryFocus?.unfocus();
+          }
         },
         builder: (context, state) {
+          final isLandscape =
+              MediaQuery.of(context).orientation == Orientation.landscape;
+          final isScrollLockedForDrawing =
+              state.isDrawingMode &&
+              state.activeDrawingTool != DrawingTool.scroll;
+
+          double lowestStrokeY = 0.0;
+          for (final stroke in state.note.drawings) {
+            final y = stroke.maxY;
+            if (y > lowestStrokeY) lowestStrokeY = y;
+          }
+
           return PopScope(
             canPop: true,
             onPopInvokedWithResult: (didPop, _) {
@@ -179,6 +201,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
                 backgroundColor: colors.backgroundColor,
                 elevation: 0,
                 scrolledUnderElevation: 0,
+                titleSpacing: 0,
                 leading: IconButton(
                   icon: Icon(
                     Icons.arrow_back_rounded,
@@ -190,6 +213,16 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
                     Navigator.pop(context);
                   },
                 ),
+                title: state.isDrawingMode
+                    ? FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: _buildDrawingModeBadge(
+                          colors,
+                          state.activeDrawingTool,
+                        ),
+                      )
+                    : null,
                 actions: [
                   // Calculator return icon
                   IconButton(
@@ -246,164 +279,173 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
                 top: false,
                 child: Column(
                   children: [
-                    // Main note scrollable content
+                    // Integrated scrollable note page with layered freeform drawing surface
                     Expanded(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20.0,
-                          vertical: 8.0,
-                        ),
-                        child: Center(
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              maxWidth:
-                                  MediaQuery.of(context).orientation ==
-                                      Orientation.landscape
-                                  ? 860
-                                  : double.infinity,
+                      child: LayoutBuilder(
+                        builder: (context, viewportConstraints) {
+                          final viewportHeight =
+                              viewportConstraints.maxHeight.isFinite
+                              ? viewportConstraints.maxHeight
+                              : 600.0;
+                          final minPageHeight = math.max(
+                            viewportHeight - 16.0,
+                            lowestStrokeY + 260.0,
+                          );
+
+                          return SingleChildScrollView(
+                            key: const ValueKey('note_editor_scroll_view'),
+                            controller: _scrollController,
+                            physics: isScrollLockedForDrawing
+                                ? const NeverScrollableScrollPhysics()
+                                : const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 20.0,
+                              vertical: 8.0,
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                // Note Title field
-                                TextField(
-                                  controller: _titleController,
-                                  style: TextStyle(
-                                    color: colors.textPrimary,
-                                    fontSize: 26,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                  decoration: InputDecoration(
-                                    hintText: 'Title',
-                                    hintStyle: TextStyle(
-                                      color: colors.textSecondary.withValues(
-                                        alpha: isDark ? 0.5 : 0.7,
-                                      ),
-                                      fontSize: 26,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                    border: InputBorder.none,
-                                    contentPadding: EdgeInsets.zero,
-                                  ),
-                                  onChanged: _cubit.setTitle,
+                            child: Center(
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: isLandscape ? 860 : double.infinity,
                                 ),
-                                const SizedBox(height: 16),
+                                child: LayoutBuilder(
+                                  builder: (context, pageConstraints) {
+                                    final documentWidth =
+                                        pageConstraints.maxWidth.isFinite
+                                        ? pageConstraints.maxWidth
+                                        : 0.0;
 
-                                // Rich Text Blocks
-                                ...List.generate(state.note.blocks.length, (
-                                  index,
-                                ) {
-                                  return _buildBlockField(
-                                    context,
-                                    state,
-                                    index,
-                                  );
-                                }),
+                                    return Stack(
+                                      children: [
+                                        // Layer 1: Document text blocks (non-interactive while drawing)
+                                        IgnorePointer(
+                                          ignoring: state.isDrawingMode,
+                                          child: GestureDetector(
+                                            behavior:
+                                                HitTestBehavior.translucent,
+                                            onTap: () {
+                                              if (!state.isDrawingMode &&
+                                                  state
+                                                      .note
+                                                      .blocks
+                                                      .isNotEmpty) {
+                                                final lastIndex =
+                                                    state.note.blocks.length -
+                                                    1;
+                                                _getFocusNodeForBlock(lastIndex)
+                                                    .requestFocus();
+                                              }
+                                            },
+                                            child: ConstrainedBox(
+                                              constraints: BoxConstraints(
+                                                minHeight: minPageHeight,
+                                              ),
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  // Note Title field
+                                                  TextField(
+                                                    controller:
+                                                        _titleController,
+                                                    enabled:
+                                                        !state.isDrawingMode,
+                                                    style: TextStyle(
+                                                      color: colors.textPrimary,
+                                                      fontSize: 26,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                    ),
+                                                    decoration: InputDecoration(
+                                                      hintText: 'Title',
+                                                      hintStyle: TextStyle(
+                                                        color: colors
+                                                            .textSecondary
+                                                            .withValues(
+                                                              alpha: isDark
+                                                                  ? 0.5
+                                                                  : 0.7,
+                                                            ),
+                                                        fontSize: 26,
+                                                        fontWeight:
+                                                            FontWeight.bold,
+                                                      ),
+                                                      border: InputBorder.none,
+                                                      contentPadding:
+                                                          EdgeInsets.zero,
+                                                    ),
+                                                    onChanged: _cubit.setTitle,
+                                                  ),
+                                                  const SizedBox(height: 16),
 
-                                const SizedBox(height: 16),
+                                                  // Rich Text Blocks
+                                                  ...List.generate(
+                                                    state.note.blocks.length,
+                                                    (index) {
+                                                      return _buildBlockField(
+                                                        context,
+                                                        state,
+                                                        index,
+                                                      );
+                                                    },
+                                                  ),
 
-                                // Freehand Drawing Section
-                                if (state.isDrawingMode) ...[
-                                  Text(
-                                    'Drawing Canvas',
-                                    style: TextStyle(
-                                      color: colors.operatorButton,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Container(
-                                    decoration: BoxDecoration(
-                                      color: isDark
-                                          ? const Color(0xFF2A2626)
-                                          : const Color(0xFFF0F0F0),
-                                      borderRadius: BorderRadius.circular(16.0),
-                                      border: Border.all(
-                                        color: colors.operatorButton,
-                                        width: 2.0,
-                                      ),
-                                    ),
-                                    child: DrawingCanvasView(
-                                      strokes: state.note.drawings,
-                                      currentPoints: state.currentStrokePoints,
-                                      activeColorHex: state.drawingColorHex,
-                                      activeStrokeWidth:
-                                          state.drawingStrokeWidth,
-                                      isInteractive: true,
-                                      height:
-                                          MediaQuery.of(context).orientation ==
-                                              Orientation.landscape
-                                          ? 190
-                                          : 260,
-                                      onPanStart: (pos) =>
-                                          _cubit.startStroke(pos.dx, pos.dy),
-                                      onPanUpdate: (pos) =>
-                                          _cubit.addStrokePoint(pos.dx, pos.dy),
-                                      onPanEnd: _cubit.endStroke,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 16),
-                                ] else if (state.note.hasDrawings) ...[
-                                  // Rendered drawings viewer when not actively drawing
-                                  Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Text(
-                                        'Drawings',
-                                        style: TextStyle(
-                                          color: colors.textSecondary,
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
+                                                  // Generous open space below text for freeform sketching
+                                                  const SizedBox(height: 240),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
                                         ),
-                                      ),
-                                      TextButton.icon(
-                                        icon: const Icon(
-                                          Icons.edit_rounded,
-                                          size: 14,
+
+                                        // Layer 2: Full-page transparent freeform drawing layer
+                                        Positioned.fill(
+                                          child: FreeformDrawingOverlay(
+                                            key: const ValueKey(
+                                              'freeform_drawing_overlay',
+                                            ),
+                                            strokes: state.note.drawings,
+                                            externalActivePoints:
+                                                state.currentStrokePoints,
+                                            activeColorHex:
+                                                state.drawingColorHex,
+                                            activeStrokeWidth:
+                                                state.drawingStrokeWidth,
+                                            isDrawingMode: state.isDrawingMode,
+                                            activeTool: state.activeDrawingTool,
+                                            documentWidth: documentWidth,
+                                            scrollController: _scrollController,
+                                            onStrokeCompleted:
+                                                (points, refWidth) =>
+                                                    _cubit.commitStroke(
+                                                      points,
+                                                      referenceWidth:
+                                                          refWidth > 0
+                                                          ? refWidth
+                                                          : null,
+                                                    ),
+                                            onEraseStart: _cubit.beginErasing,
+                                            onEraseMove: (pos, width) =>
+                                                _cubit.eraseAt(
+                                                  pos.dx,
+                                                  pos.dy,
+                                                  currentWidth: width,
+                                                ),
+                                            onEraseEnd: _cubit.endErasing,
+                                            onEraseCancel: _cubit.cancelErasing,
+                                          ),
                                         ),
-                                        label: const Text(
-                                          'Edit Drawing',
-                                          style: TextStyle(fontSize: 12),
-                                        ),
-                                        onPressed: () =>
-                                            _cubit.setDrawingMode(true),
-                                      ),
-                                    ],
-                                  ),
-                                  Container(
-                                    decoration: BoxDecoration(
-                                      color: isDark
-                                          ? const Color(0xFF2A2626)
-                                          : const Color(0xFFF7F7F7),
-                                      borderRadius: BorderRadius.circular(16.0),
-                                      border: Border.all(
-                                        color: isDark
-                                            ? Colors.white12
-                                            : colors.numberButtonBorder,
-                                      ),
-                                    ),
-                                    child: DrawingCanvasView(
-                                      strokes: state.note.drawings,
-                                      isInteractive: false,
-                                      height:
-                                          MediaQuery.of(context).orientation ==
-                                              Orientation.landscape
-                                          ? 170
-                                          : 220,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 16),
-                                ],
-                              ],
+                                      ],
+                                    );
+                                  },
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
+                          );
+                        },
                       ),
                     ),
 
-                    // Bottom formatting toolbar
+                    // Bottom formatting / drawing toolbar
                     FormattingToolbar(cubit: _cubit, state: state),
                   ],
                 ),
@@ -411,6 +453,45 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
             ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildDrawingModeBadge(CalculatorColors colors, DrawingTool tool) {
+    final IconData icon;
+    final String label;
+    switch (tool) {
+      case DrawingTool.pen:
+        icon = Icons.edit_rounded;
+        label = 'Drawing';
+      case DrawingTool.eraser:
+        icon = Icons.auto_fix_normal_rounded;
+        label = 'Erasing';
+      case DrawingTool.scroll:
+        icon = Icons.pan_tool_outlined;
+        label = 'Scroll Mode';
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 4.0),
+      decoration: BoxDecoration(
+        color: colors.operatorButton.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(12.0),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: colors.operatorButton),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: TextStyle(
+              color: colors.operatorButton,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -451,6 +532,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
             child: TextField(
               controller: controller,
               focusNode: focusNode,
+              enabled: !state.isDrawingMode,
               style: style,
               maxLines: null,
               keyboardType: TextInputType.multiline,

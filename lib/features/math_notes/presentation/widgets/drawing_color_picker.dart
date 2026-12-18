@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:easy_calculator/core/theme/app_theme.dart';
+import 'package:easy_calculator/features/math_notes/domain/models/drawing_stroke.dart';
 import 'package:easy_calculator/features/math_notes/presentation/cubit/note_editor_cubit.dart';
 import 'package:easy_calculator/features/math_notes/presentation/cubit/note_editor_state.dart';
 import 'package:easy_calculator/features/math_notes/presentation/widgets/drawing_canvas_view.dart';
 import 'package:easy_calculator/features/math_notes/presentation/widgets/drawing_color_picker_dialog.dart';
 
 /// Toolbar presented when freehand drawing mode is active.
-/// Lets the user select stroke color (via quick presets or full color wheel dialog),
-/// stroke width, clear drawings, or finish drawing.
+/// Lets the user switch between Pen, Eraser, and Scroll tools, select stroke
+/// color (via quick presets or full color wheel dialog), choose stroke width,
+/// clear drawings, or return to typing mode.
 class DrawingColorPickerToolbar extends StatelessWidget {
   const DrawingColorPickerToolbar({
     super.key,
@@ -45,9 +47,12 @@ class DrawingColorPickerToolbar extends StatelessWidget {
     final colors = context.calcColors;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isCustomColorActive = !_colors.contains(state.drawingColorHex);
+    final isPenActive = state.activeDrawingTool == DrawingTool.pen;
+    final isEraserActive = state.activeDrawingTool == DrawingTool.eraser;
+    final isScrollActive = state.activeDrawingTool == DrawingTool.scroll;
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+      padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 8.0),
       decoration: BoxDecoration(
         color: colors.backgroundColor,
         border: Border(
@@ -60,12 +65,44 @@ class DrawingColorPickerToolbar extends StatelessWidget {
         top: false,
         child: Row(
           children: [
-            // Color chips (Full Picker trigger + Quick presets)
+            // Horizontally scrollable drawing controls to prevent overflow on any screen width
             Expanded(
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
+                    // Pen Tool
+                    _buildToolIconButton(
+                      context,
+                      icon: Icons.edit_rounded,
+                      tooltip: 'Pen',
+                      isSelected: isPenActive,
+                      onTap: () => cubit.setDrawingTool(DrawingTool.pen),
+                    ),
+                    const SizedBox(width: 4),
+
+                    // Eraser Tool
+                    _buildToolIconButton(
+                      context,
+                      icon: Icons.auto_fix_normal_rounded,
+                      tooltip: 'Eraser',
+                      isSelected: isEraserActive,
+                      onTap: () => cubit.setDrawingTool(DrawingTool.eraser),
+                    ),
+                    const SizedBox(width: 4),
+
+                    // Scroll / Pan Page Tool (1-finger scroll while in drawing mode)
+                    _buildToolIconButton(
+                      context,
+                      icon: Icons.pan_tool_outlined,
+                      tooltip: 'Scroll page',
+                      isSelected: isScrollActive,
+                      onTap: () => cubit.setDrawingTool(DrawingTool.scroll),
+                    ),
+
+                    _buildDivider(isDark, colors),
+
                     // Full Color Wheel button
                     Tooltip(
                       message: 'Full color wheel & opacity',
@@ -90,12 +127,14 @@ class DrawingColorPickerToolbar extends StatelessWidget {
                             ),
                             shape: BoxShape.circle,
                             border: Border.all(
-                              color: isCustomColorActive
+                              color: (isCustomColorActive && isPenActive)
                                   ? colors.operatorButton
                                   : (isDark
                                         ? Colors.white24
                                         : colors.numberButtonBorder),
-                              width: isCustomColorActive ? 2.5 : 1.2,
+                              width: (isCustomColorActive && isPenActive)
+                                  ? 2.5
+                                  : 1.2,
                             ),
                           ),
                           child: Center(
@@ -129,7 +168,8 @@ class DrawingColorPickerToolbar extends StatelessWidget {
 
                     // Quick color presets
                     ..._colors.map((hex) {
-                      final isSelected = state.drawingColorHex == hex;
+                      final isSelected =
+                          state.drawingColorHex == hex && isPenActive;
                       final color = parseHexColor(hex);
                       return Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4.0),
@@ -163,61 +203,78 @@ class DrawingColorPickerToolbar extends StatelessWidget {
                         ),
                       );
                     }),
+
+                    _buildDivider(isDark, colors),
+
+                    // Stroke widths
+                    ..._widths.map((w) {
+                      final isSelected =
+                          state.drawingStrokeWidth == w && isPenActive;
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 3.0),
+                        child: Tooltip(
+                          message: w == 2.0
+                              ? 'Thin stroke'
+                              : (w == 4.0 ? 'Medium stroke' : 'Thick stroke'),
+                          child: GestureDetector(
+                            onTap: () => cubit.setDrawingStrokeWidth(w),
+                            child: Container(
+                              width: 28,
+                              height: 28,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? colors.operatorButton.withValues(
+                                        alpha: 0.2,
+                                      )
+                                    : Colors.transparent,
+                                shape: BoxShape.circle,
+                              ),
+                              child: Container(
+                                width: w * 2.2,
+                                height: w * 2.2,
+                                decoration: BoxDecoration(
+                                  color: isSelected
+                                      ? colors.operatorButton
+                                      : colors.textSecondary,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+
+                    _buildDivider(isDark, colors),
+
+                    // Clear all drawings button
+                    IconButton(
+                      icon: Icon(
+                        Icons.delete_outline_rounded,
+                        color: state.note.hasDrawings
+                            ? colors.textSecondary
+                            : colors.disabledColor,
+                        size: 20,
+                      ),
+                      tooltip: 'Clear drawings',
+                      constraints: const BoxConstraints(
+                        minWidth: 36,
+                        minHeight: 36,
+                      ),
+                      padding: EdgeInsets.zero,
+                      onPressed: state.note.hasDrawings
+                          ? cubit.clearDrawings
+                          : null,
+                    ),
                   ],
                 ),
               ),
             ),
+
             const SizedBox(width: 8),
 
-            // Stroke widths
-            Row(
-              children: _widths.map((w) {
-                final isSelected = state.drawingStrokeWidth == w;
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 3.0),
-                  child: GestureDetector(
-                    onTap: () => cubit.setDrawingStrokeWidth(w),
-                    child: Container(
-                      width: 28,
-                      height: 28,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? colors.operatorButton.withValues(alpha: 0.2)
-                            : Colors.transparent,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Container(
-                        width: w * 2.2,
-                        height: w * 2.2,
-                        decoration: BoxDecoration(
-                          color: isSelected
-                              ? colors.operatorButton
-                              : colors.textSecondary,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
-            const SizedBox(width: 6),
-
-            // Clear button
-            IconButton(
-              icon: Icon(
-                Icons.delete_outline_rounded,
-                color: colors.textSecondary,
-                size: 20,
-              ),
-              tooltip: 'Clear drawings',
-              onPressed: () {
-                cubit.clearDrawings();
-              },
-            ),
-
-            // Done drawing button
+            // Done drawing button (pinned on right for instant mode exit)
             ElevatedButton(
               style: ElevatedButton.styleFrom(
                 backgroundColor: colors.operatorButton,
@@ -227,8 +284,9 @@ class DrawingColorPickerToolbar extends StatelessWidget {
                   vertical: 6,
                 ),
                 minimumSize: const Size(56, 32),
+                elevation: 0,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8.0),
+                  borderRadius: BorderRadius.circular(10.0),
                 ),
               ),
               onPressed: () => cubit.setDrawingMode(false),
@@ -240,6 +298,49 @@ class DrawingColorPickerToolbar extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildToolIconButton(
+    BuildContext context, {
+    required IconData icon,
+    required String tooltip,
+    required bool isSelected,
+    required VoidCallback onTap,
+  }) {
+    final colors = context.calcColors;
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10.0),
+          onTap: onTap,
+          child: Container(
+            width: 34,
+            height: 34,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: isSelected ? colors.operatorButton : Colors.transparent,
+              borderRadius: BorderRadius.circular(10.0),
+            ),
+            child: Icon(
+              icon,
+              size: 19,
+              color: isSelected ? colors.operatorText : colors.textPrimary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDivider(bool isDark, CalculatorColors colors) {
+    return Container(
+      width: 1,
+      height: 22,
+      margin: const EdgeInsets.symmetric(horizontal: 8.0),
+      color: isDark ? Colors.white12 : colors.numberButtonBorder,
     );
   }
 }

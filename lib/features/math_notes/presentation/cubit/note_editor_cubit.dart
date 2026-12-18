@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:easy_calculator/features/math_notes/domain/models/drawing_stroke.dart';
@@ -35,6 +36,11 @@ class NoteEditorCubit extends Cubit<NoteEditorState> {
   final List<MathNote> _redoStack = [];
   Timer? _autosaveTimer;
   static const Duration _autosaveDebounce = Duration(milliseconds: 300);
+
+  // Active eraser gesture tracking (groups an entire erase swipe into 1 undo step)
+  MathNote? _preEraseNote;
+  bool _erasedDuringGesture = false;
+  StrokePoint? _lastErasePoint;
 
   void _recordSnapshot(MathNote note) {
     if (_undoStack.isNotEmpty && _undoStack.last == note) return;
@@ -236,19 +242,45 @@ class NoteEditorCubit extends Cubit<NoteEditorState> {
   // --- Drawing operations ---
 
   void toggleDrawingMode() {
-    emit(state.copyWith(isDrawingMode: !state.isDrawingMode));
+    setDrawingMode(!state.isDrawingMode);
   }
 
   void setDrawingMode(bool enabled) {
-    emit(state.copyWith(isDrawingMode: enabled));
+    if (!enabled) {
+      cancelErasing();
+    }
+    emit(
+      state.copyWith(
+        isDrawingMode: enabled,
+        activeDrawingTool: enabled ? DrawingTool.pen : state.activeDrawingTool,
+        currentStrokePoints: const [],
+      ),
+    );
+  }
+
+  void setDrawingTool(DrawingTool tool) {
+    if (state.activeDrawingTool == DrawingTool.eraser &&
+        tool != DrawingTool.eraser) {
+      endErasing();
+    }
+    emit(
+      state.copyWith(activeDrawingTool: tool, currentStrokePoints: const []),
+    );
   }
 
   void setDrawingColor(String hex) {
-    emit(state.copyWith(drawingColorHex: hex));
+    emit(
+      state.copyWith(drawingColorHex: hex, activeDrawingTool: DrawingTool.pen),
+    );
   }
 
   void setDrawingStrokeWidth(double width) {
-    emit(state.copyWith(drawingStrokeWidth: width));
+    emit(
+      state.copyWith(
+        drawingStrokeWidth: width,
+        activeDrawingTool: DrawingTool.pen,
+      ),
+    );
   }
 
   void startStroke(double x, double y) {
@@ -265,12 +297,23 @@ class NoteEditorCubit extends Cubit<NoteEditorState> {
     emit(state.copyWith(currentStrokePoints: points));
   }
 
-  void endStroke() {
+  void endStroke({double? referenceWidth}) {
     if (state.currentStrokePoints.isEmpty) return;
+    commitStroke(
+      List<StrokePoint>.from(state.currentStrokePoints),
+      referenceWidth: referenceWidth,
+    );
+  }
+
+  /// Commits a completed freehand stroke directly to the note without requiring
+  /// per-point Cubit state emissions during active pointer movement.
+  void commitStroke(List<StrokePoint> points, {double? referenceWidth}) {
+    if (points.isEmpty) return;
     final stroke = DrawingStroke(
-      points: List<StrokePoint>.from(state.currentStrokePoints),
+      points: List<StrokePoint>.unmodifiable(points),
       colorHex: state.drawingColorHex,
       strokeWidth: state.drawingStrokeWidth,
+      referenceWidth: referenceWidth,
     );
 
     final drawings = List<DrawingStroke>.from(state.note.drawings)..add(stroke);
@@ -279,6 +322,102 @@ class NoteEditorCubit extends Cubit<NoteEditorState> {
 
     emit(state.copyWith(note: updatedNote, currentStrokePoints: const []));
     _scheduleAutosave();
+  }
+
+  /// Begins an eraser swipe gesture so all strokes removed during one drag
+  /// are grouped into a single undoable snapshot.
+  void beginErasing() {
+    _preEraseNote = state.note;
+    _erasedDuringGesture = false;
+    _lastErasePoint = null;
+  }
+
+  /// Erases any strokes touched at document coordinates ([x], [y]), interpolating
+  /// from the previous eraser point so fast swipes never skip over thin strokes.
+  void eraseAt(
+    double x,
+    double y, {
+    required double currentWidth,
+    double eraserRadius = 18.0,
+  }) {
+    if (state.note.drawings.isEmpty) {
+      _lastErasePoint = StrokePoint(x: x, y: y);
+      return;
+    }
+
+    final currentPoint = StrokePoint(x: x, y: y);
+    final samplePoints = <StrokePoint>[];
+
+    if (_lastErasePoint != null) {
+      final dist = DrawingStroke.distanceBetween(
+        _lastErasePoint!,
+        currentPoint,
+      );
+      final stepSize = math.max(4.0, eraserRadius * 0.5);
+      final steps = (dist / stepSize).floor();
+      for (int s = 1; s < steps; s++) {
+        final t = s / steps;
+        samplePoints.add(
+          StrokePoint(
+            x: _lastErasePoint!.x + (x - _lastErasePoint!.x) * t,
+            y: _lastErasePoint!.y + (y - _lastErasePoint!.y) * t,
+          ),
+        );
+      }
+    }
+    samplePoints.add(currentPoint);
+    _lastErasePoint = currentPoint;
+
+    final remaining = <DrawingStroke>[];
+    bool anyRemoved = false;
+
+    for (final stroke in state.note.drawings) {
+      bool hit = false;
+      for (final sample in samplePoints) {
+        if (stroke.hitsEraser(
+          sample.x,
+          sample.y,
+          eraserRadius: eraserRadius,
+          currentWidth: currentWidth,
+        )) {
+          hit = true;
+          break;
+        }
+      }
+      if (hit) {
+        anyRemoved = true;
+      } else {
+        remaining.add(stroke);
+      }
+    }
+
+    if (anyRemoved) {
+      _erasedDuringGesture = true;
+      emit(state.copyWith(note: state.note.copyWith(drawings: remaining)));
+    }
+  }
+
+  /// Finalizes an eraser swipe gesture and records a single undo snapshot if
+  /// any strokes were removed.
+  void endErasing() {
+    if (_erasedDuringGesture) {
+      _recordSnapshot(state.note);
+      _scheduleAutosave();
+    }
+    _preEraseNote = null;
+    _erasedDuringGesture = false;
+    _lastErasePoint = null;
+  }
+
+  /// Cancels an active eraser swipe (e.g., when transitioning to a two-finger scroll)
+  /// and restores any strokes accidentally removed during gesture start.
+  void cancelErasing() {
+    if (_erasedDuringGesture && _preEraseNote != null) {
+      emit(state.copyWith(note: _preEraseNote));
+    }
+    _preEraseNote = null;
+    _erasedDuringGesture = false;
+    _lastErasePoint = null;
   }
 
   void clearDrawings() {
@@ -297,20 +436,16 @@ class NoteEditorCubit extends Cubit<NoteEditorState> {
     _redoStack.add(current);
     final previous = _undoStack.last;
 
+    final safeBlockIndex = previous.blocks.isEmpty
+        ? 0
+        : state.activeBlockIndex.clamp(0, previous.blocks.length - 1);
+
     emit(
       state.copyWith(
         note: previous,
-        activeBlockIndex: state.activeBlockIndex.clamp(
-          0,
-          previous.blocks.length - 1,
-        ),
+        activeBlockIndex: safeBlockIndex,
         activeBlockType: previous.blocks.isNotEmpty
-            ? previous
-                  .blocks[state.activeBlockIndex.clamp(
-                    0,
-                    previous.blocks.length - 1,
-                  )]
-                  .type
+            ? previous.blocks[safeBlockIndex].type
             : NoteBlockType.body,
       ),
     );
@@ -323,20 +458,16 @@ class NoteEditorCubit extends Cubit<NoteEditorState> {
     final next = _redoStack.removeLast();
     _undoStack.add(next);
 
+    final safeBlockIndex = next.blocks.isEmpty
+        ? 0
+        : state.activeBlockIndex.clamp(0, next.blocks.length - 1);
+
     emit(
       state.copyWith(
         note: next,
-        activeBlockIndex: state.activeBlockIndex.clamp(
-          0,
-          next.blocks.length - 1,
-        ),
+        activeBlockIndex: safeBlockIndex,
         activeBlockType: next.blocks.isNotEmpty
-            ? next
-                  .blocks[state.activeBlockIndex.clamp(
-                    0,
-                    next.blocks.length - 1,
-                  )]
-                  .type
+            ? next.blocks[safeBlockIndex].type
             : NoteBlockType.body,
       ),
     );

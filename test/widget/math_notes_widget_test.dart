@@ -8,6 +8,7 @@ import 'package:easy_calculator/features/math_notes/domain/repositories/note_rep
 import 'package:easy_calculator/features/math_notes/domain/repositories/note_session_repository.dart';
 import 'package:easy_calculator/features/math_notes/presentation/screens/math_notes_home_screen.dart';
 import 'package:easy_calculator/features/math_notes/presentation/screens/note_editor_screen.dart';
+import 'package:easy_calculator/features/math_notes/presentation/widgets/drawing_canvas_view.dart';
 import 'package:easy_calculator/features/math_notes/presentation/widgets/note_card.dart';
 
 class FakeNoteRepository implements NoteRepository {
@@ -227,18 +228,25 @@ void main() {
         await tester.tap(find.byIcon(Icons.close_rounded));
         await tester.pumpAndSettle();
 
-        // Tap drawing pencil to activate drawing mode
+        // Tap drawing pencil to activate freeform inline drawing mode
         await tester.tap(find.byIcon(Icons.edit_rounded));
         await tester.pumpAndSettle();
 
-        expect(find.text('Drawing Canvas'), findsOneWidget);
+        // Separate Drawing Canvas box is gone; inline overlay and tools are active
+        expect(find.text('Drawing Canvas'), findsNothing);
+        expect(find.byType(FreeformDrawingOverlay), findsOneWidget);
+        expect(find.text('Drawing'), findsOneWidget);
+        expect(find.byTooltip('Pen'), findsOneWidget);
+        expect(find.byTooltip('Eraser'), findsOneWidget);
+        expect(find.byTooltip('Scroll page'), findsOneWidget);
         expect(find.text('Done'), findsOneWidget);
 
-        // Tap Done
+        // Tap Done to return to typing mode
         await tester.tap(find.text('Done'));
         await tester.pumpAndSettle();
 
-        expect(find.text('Drawing Canvas'), findsNothing);
+        expect(find.text('Drawing'), findsNothing);
+        expect(find.text('Aa'), findsOneWidget);
       },
     );
 

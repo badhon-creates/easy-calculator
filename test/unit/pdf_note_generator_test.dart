@@ -255,5 +255,39 @@ void main() {
       expect(originalNote.drawings.length, drawingCountBefore);
       expect(originalNote.updatedAt, updatedAtBefore);
     });
+
+    test('Exporting multiple vertically separated freeform drawings renders cleanly', () async {
+      final note = MathNote(
+        id: 'note-multi-region',
+        title: 'Multi-Region Sketches',
+        blocks: const [
+          NoteBlock(
+            id: 'b-1',
+            type: NoteBlockType.body,
+            spans: [TextSpanData(text: 'Top diagram and bottom diagram')],
+          ),
+        ],
+        drawings: const [
+          DrawingStroke(
+            points: [StrokePoint(x: 20, y: 80), StrokePoint(x: 150, y: 140)],
+            colorHex: '#64AFFA',
+            strokeWidth: 3.0,
+            referenceWidth: 360.0,
+          ),
+          DrawingStroke(
+            points: [StrokePoint(x: 40, y: 780), StrokePoint(x: 210, y: 860)],
+            colorHex: '#10B981',
+            strokeWidth: 4.0,
+            referenceWidth: 360.0,
+          ),
+        ],
+        createdAt: DateTime(2026, 12, 18),
+        updatedAt: DateTime(2026, 12, 18),
+      );
+
+      final pdfBytes = await generator.generatePdf(note);
+      expect(pdfBytes.isNotEmpty, true);
+      expect(String.fromCharCodes(pdfBytes.take(5)), '%PDF-');
+    });
   });
 }

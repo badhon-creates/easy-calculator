@@ -12,6 +12,7 @@ import 'package:easy_calculator/features/units_converter/domain/models/unit_cate
 import 'package:easy_calculator/features/units_converter/presentation/screens/units_converter_screen.dart';
 import 'package:easy_calculator/features/math_notes/presentation/screens/math_notes_home_screen.dart';
 import 'package:easy_calculator/features/math_notes/presentation/screens/note_editor_screen.dart';
+import 'package:easy_calculator/features/math_notes/presentation/widgets/drawing_canvas_view.dart';
 import 'package:easy_calculator/features/math_notes/domain/models/math_note.dart';
 import 'package:easy_calculator/features/math_notes/domain/models/note_editing_session.dart';
 import 'package:easy_calculator/features/math_notes/domain/repositories/note_repository.dart';
@@ -282,17 +283,29 @@ void main() {
       expect(find.byType(NoteEditorScreen), findsOneWidget);
       expect(tester.takeException(), isNull);
 
-      // Open drawing canvas
+      // Activate inline freeform drawing mode
       await tester.tap(find.byTooltip('Freehand drawing'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Drawing Canvas'), findsOneWidget);
+      // Separate Drawing Canvas box does not exist; inline drawing surface is active
+      expect(find.text('Drawing Canvas'), findsNothing);
+      expect(find.byType(FreeformDrawingOverlay), findsOneWidget);
+      expect(find.text('Drawing'), findsOneWidget);
+      expect(find.byTooltip('Eraser'), findsOneWidget);
+      expect(find.byTooltip('Scroll page'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Draw a stroke directly on the note page in landscape
+      final overlay = find.byKey(const ValueKey('freeform_drawing_overlay'));
+      await tester.drag(overlay, const Offset(120, 40));
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
       // Finish drawing
       await tester.tap(find.text('Done'));
       await tester.pumpAndSettle();
 
+      expect(find.text('Drawing'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });
